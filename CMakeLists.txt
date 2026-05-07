@@ -7,7 +7,7 @@ set_target_properties(settings PROPERTIES
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
 )
-target_compile_options(settings INTERFACE -Wall -Wextra -Werror)
+target_compile_options(settings INTERFACE -Wall -Wextra -Werror -std=c++23)
 
 add_library(lib)
 target_sources(lib PRIVATE lib.cc)
