@@ -1,13 +1,10 @@
 #include "lib.h"
 
 #include <cstdio>
+#include <utility>
 
-static const int MAX_NAME = 64;
-static const int MAX_LINE = 256;
-
-template <typename T> static T &&rvalue_reference(T &v) {
-  return static_cast<T &&>(v);
-}
+static constexpr int MAX_NAME = 64;
+static constexpr int MAX_LINE = 256;
 
 static int cstr_len(const char *s) {
   int n = 0;
@@ -96,7 +93,7 @@ template <typename T> struct Buffer {
       return;
     T *n = new T[new_cap];
     for (int i = 0; i < size; ++i) {
-      n[i] = rvalue_reference(data[i]);
+      n[i] = std::move(data[i]);
     }
     delete[] data;
     data = n;
@@ -136,7 +133,7 @@ template <typename T> struct Buffer {
       int nc = capacity == 0 ? 4 : capacity * 2;
       reserve(nc);
     }
-    data[size++] = rvalue_reference(v);
+    data[size++] = std::move(v);
   }
 
   T &operator[](int i) { return data[i]; }
@@ -378,7 +375,7 @@ static Result parse_config(const char *text, Config &out_cfg,
         return Result::Error;
       }
       Task t = make_empty_task(words[1].text);
-      out_cfg.tasks.add(rvalue_reference(t));
+      out_cfg.tasks.add(std::move(t));
       current_task = out_cfg.tasks.size - 1;
       current_package = -1;
       state = STATE_TASK;
@@ -703,7 +700,7 @@ static Buffer<PackageReport> make_package_reports(const Config &cfg) {
     r.transitive_size = compute_transitive_size_dfs(cfg, i, memo, busy);
     r.dependency_count = cfg.packages[i].depends.size;
     r.feature_count = cfg.packages[i].features.size;
-    reports.add(rvalue_reference(r));
+    reports.add(std::move(r));
   }
 
   return reports;
@@ -742,7 +739,7 @@ static Buffer<TaskReport> make_task_reports(const Config &cfg) {
     int p = find_package_index(cfg, cfg.tasks[i].uses_package);
     r.package_transitive_size =
         p >= 0 ? transitive_size_for_package(cfg, p) : 0;
-    reports.add(rvalue_reference(r));
+    reports.add(std::move(r));
   }
   return reports;
 }
