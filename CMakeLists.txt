@@ -11,7 +11,7 @@ target_compile_options(settings INTERFACE -Wall -Wextra -Werror -std=c++23)
 
 add_library(lib)
 target_sources(lib PRIVATE lib.cc)
-target_link_libraries(lib PUBLIC settings)
+target_link_libraries(lib PUBLIC settings fmt::fmt)
 
 add_executable(app main.cc)
 target_link_libraries(app PRIVATE lib)
@@ -33,7 +33,13 @@ FetchContent_Declare(
     GIT_TAG v2.5.2
 )
 
-FetchContent_MakeAvailable(ApprovalTests doctest)
+FetchContent_Declare(
+    fmt
+    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
+    GIT_TAG 11.0.2
+)
+
+FetchContent_MakeAvailable(ApprovalTests doctest fmt)
 
 enable_testing()
 

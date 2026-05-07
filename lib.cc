@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <expected>
+#include <fmt/core.h>
 
 static constexpr int MAX_NAME = 64;
 static constexpr int MAX_LINE = 256;
@@ -723,117 +724,117 @@ static QueryResult query_entity_by_name(const Config &cfg, const char *name) {
 }
 
 static void print_line(FILE *out) {
-  std::fprintf(
+  fmt::print(
       out, "------------------------------------------------------------\n");
 }
 
 static void print_package(FILE *out, const Package &p) {
-  std::fprintf(out, "package %s\n", p.name.c_str());
-  std::fprintf(out, "  version: %d\n", p.version);
-  std::fprintf(out, "  size: %d\n", p.size);
+  fmt::print(out, "package {}\n", p.name);
+  fmt::print(out, "  version: {}\n", p.version);
+  fmt::print(out, "  size: {}\n", p.size);
 
-  std::fprintf(out, "  depends:");
+  fmt::print(out, "  depends:");
   if (p.depends.empty()) {
-    std::fprintf(out, " <none>");
+    fmt::print(out, " <none>");
   } else {
     for (std::size_t i = 0; i < p.depends.size(); ++i) {
-      std::fprintf(out, " %s", p.depends[i].c_str());
+      fmt::print(out, " {}", p.depends[i]);
     }
   }
-  std::fprintf(out, "\n");
+  fmt::print(out, "\n");
 
-  std::fprintf(out, "  features:");
+  fmt::print(out, "  features:");
   if (p.features.empty()) {
-    std::fprintf(out, " <none>");
+    fmt::print(out, " <none>");
   } else {
     for (std::size_t i = 0; i < p.features.size(); ++i) {
-      std::fprintf(out, " %s", p.features[i].c_str());
+      fmt::print(out, " {}", p.features[i]);
     }
   }
-  std::fprintf(out, "\n");
+  fmt::print(out, "\n");
 }
 
 static void print_task(FILE *out, const Task &t) {
-  std::fprintf(out, "task %s\n", t.name.c_str());
-  std::fprintf(out, "  uses: %s\n", t.uses_package.c_str());
-  std::fprintf(out, "  cost: %d\n", t.cost);
+  fmt::print(out, "task {}\n", t.name);
+  fmt::print(out, "  uses: {}\n", t.uses_package);
+  fmt::print(out, "  cost: {}\n", t.cost);
 
-  std::fprintf(out, "  requires:");
+  fmt::print(out, "  requires:");
   if (t.requires_tasks.empty()) {
-    std::fprintf(out, " <none>");
+    fmt::print(out, " <none>");
   } else {
     for (std::size_t i = 0; i < t.requires_tasks.size(); ++i) {
-      std::fprintf(out, " %s", t.requires_tasks[i].c_str());
+      fmt::print(out, " {}", t.requires_tasks[i]);
     }
   }
-  std::fprintf(out, "\n");
+  fmt::print(out, "\n");
 }
 
 static void print_build_order(FILE *out, const Config &cfg,
                               const Buffer<int> &order) {
-  std::fprintf(out, "package build order:\n");
+  fmt::print(out, "package build order:\n");
   for (std::size_t i = 0; i < order.size(); ++i) {
-    std::fprintf(out, "  %zu. %s\n", i + 1, cfg.packages[order[i]].name.c_str());
+    fmt::print(out, "  {}. {}\n", i + 1, cfg.packages[order[i]].name);
   }
 }
 
 static void print_package_reports(FILE *out,
                                   const Buffer<PackageReport> &reports) {
-  std::fprintf(out, "package reports (by transitive size desc):\n");
+  fmt::print(out, "package reports (by transitive size desc):\n");
   for (std::size_t i = 0; i < reports.size(); ++i) {
     const PackageReport &r = reports[i];
-    std::fprintf(
-        out, "  %-10s version=%d direct=%d transitive=%d deps=%d features=%d\n",
-        r.name.c_str(), r.version, r.direct_size, r.transitive_size,
+    fmt::print(
+        out, "  {:<10} version={} direct={} transitive={} deps={} features={}\n",
+        r.name, r.version, r.direct_size, r.transitive_size,
         r.dependency_count, r.feature_count);
   }
 }
 
 static void print_task_reports(FILE *out, const Buffer<TaskReport> &reports) {
-  std::fprintf(out, "task reports (by cost desc):\n");
+  fmt::print(out, "task reports (by cost desc):\n");
   for (std::size_t i = 0; i < reports.size(); ++i) {
     const TaskReport &r = reports[i];
-    std::fprintf(out,
-                 "  %-10s uses=%-10s cost=%d prereqs=%d pkg-transitive=%d\n",
-                 r.name.c_str(), r.package_name.c_str(), r.cost, r.prerequisite_count,
+    fmt::print(out,
+                 "  {:<10} uses={:<10} cost={} prereqs={} pkg-transitive={}\n",
+                 r.name, r.package_name, r.cost, r.prerequisite_count,
                  r.package_transitive_size);
   }
 }
 
 static void print_summary(FILE *out, const Config &cfg,
                           const Buffer<PackageReport> &package_reports) {
-  std::fprintf(out, "summary:\n");
-  std::fprintf(out, "  package count: %zu\n", cfg.packages.size());
-  std::fprintf(out, "  task count: %zu\n", cfg.tasks.size());
-  std::fprintf(out, "  total package direct size: %d\n",
+  fmt::print(out, "summary:\n");
+  fmt::print(out, "  package count: {}\n", cfg.packages.size());
+  fmt::print(out, "  task count: {}\n", cfg.tasks.size());
+  fmt::print(out, "  total package direct size: {}\n",
                total_package_direct_size(cfg));
-  std::fprintf(out, "  total task cost: %d\n", total_task_cost(cfg));
+  fmt::print(out, "  total task cost: {}\n", total_task_cost(cfg));
 
   int heavy = find_heaviest_package_index(package_reports);
   if (heavy >= 0) {
     const PackageReport &r = package_reports[heavy];
-    std::fprintf(out, "  heaviest package: %s (%d)\n", r.name.c_str(),
+    fmt::print(out, "  heaviest package: {} ({})\n", r.name,
                  r.transitive_size);
   } else {
-    std::fprintf(out, "  heaviest package: <none>\n");
+    fmt::print(out, "  heaviest package: <none>\n");
   }
 }
 
 static void print_query(FILE *out, const Config &cfg, const char *name) {
   QueryResult q = query_entity_by_name(cfg, name);
   if (q.kind == QUERY_NONE) {
-    std::fprintf(out, "query '%s': not found\n", name);
+    fmt::print(out, "query '{}': not found\n", name);
     return;
   }
 
   if (q.kind == QUERY_PACKAGE) {
-    std::fprintf(out, "query '%s': found package\n", name);
+    fmt::print(out, "query '{}': found package\n", name);
     print_package(out, cfg.packages[q.index]);
     return;
   }
 
   if (q.kind == QUERY_TASK) {
-    std::fprintf(out, "query '%s': found task\n", name);
+    fmt::print(out, "query '{}': found task\n", name);
     print_task(out, cfg.tasks[q.index]);
     return;
   }
@@ -842,23 +843,23 @@ static void print_query(FILE *out, const Config &cfg, const char *name) {
 int run(const char *config, FILE *out) {
   const auto cfg_res = parse_config(config);
   if (!cfg_res) {
-    std::fprintf(out, "parse error at line %d: %s\n", cfg_res.error().line, cfg_res.error().message.c_str());
+    fmt::print(out, "parse error at line {}: {}\n", cfg_res.error().line, cfg_res.error().message);
     return 1;
   }
   const Config &cfg = cfg_res.value();
 
   if (const auto res = validate_config(cfg); !res) {
-    std::fprintf(out, "validation error: %s\n", res.error().message.c_str());
+    fmt::print(out, "validation error: {}\n", res.error().message);
     return 1;
   }
 
   if (const auto res = detect_cycles(cfg); !res) {
-    std::fprintf(out, "cycle error: %s\n", res.error().message.c_str());
+    fmt::print(out, "cycle error: {}\n", res.error().message);
     return 1;
   }
 
   print_line(out);
-  std::fprintf(out, "raw config objects\n");
+  fmt::print(out, "raw config objects\n");
   print_line(out);
 
   for (std::size_t i = 0; i < cfg.packages.size(); ++i) {
