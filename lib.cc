@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <utility>
+#include <string>
 
 static constexpr int MAX_NAME = 64;
 static constexpr int MAX_LINE = 256;
@@ -12,16 +13,6 @@ static int cstr_len(const char *s) {
     ++n;
   }
   return n;
-}
-
-static bool cstr_eq(const char *a, const char *b) {
-  int i = 0;
-  while (a[i] != '\0' && b[i] != '\0') {
-    if (a[i] != b[i])
-      return false;
-    ++i;
-  }
-  return a[i] == '\0' && b[i] == '\0';
 }
 
 static void cstr_copy(char *dst, const char *src, int cap) {
@@ -156,19 +147,7 @@ static Error make_error(int line, const char *msg) {
   return e;
 }
 
-struct Name {
-  char text[MAX_NAME];
-};
-
-static Name make_name(const char *s) {
-  Name n;
-  cstr_copy(n.text, s, MAX_NAME);
-  return n;
-}
-
-static bool name_eq(const Name &a, const Name &b) {
-  return cstr_eq(a.text, b.text);
-}
+using Name = std::string;
 
 struct StringList {
   Buffer<Name> items;
@@ -208,7 +187,7 @@ struct Config {
 
 static Package make_empty_package(const char *name) {
   Package p;
-  p.name = make_name(name);
+  p.name = name;
   p.version = 0;
   p.size = 0;
   p.has_version = false;
@@ -218,8 +197,8 @@ static Package make_empty_package(const char *name) {
 
 static Task make_empty_task(const char *name) {
   Task t;
-  t.name = make_name(name);
-  t.uses_package = make_name("");
+  t.name = name;
+  t.uses_package = "";
   t.cost = 0;
   t.has_uses = false;
   t.has_cost = false;
@@ -228,7 +207,7 @@ static Task make_empty_task(const char *name) {
 
 static int find_package_index(const Config &cfg, const Name &n) {
   for (int i = 0; i < cfg.packages.size; ++i) {
-    if (name_eq(cfg.packages[i].name, n))
+    if (cfg.packages[i].name == n)
       return i;
   }
   return -1;
@@ -236,7 +215,7 @@ static int find_package_index(const Config &cfg, const Name &n) {
 
 static int find_task_index(const Config &cfg, const Name &n) {
   for (int i = 0; i < cfg.tasks.size; ++i) {
-    if (name_eq(cfg.tasks[i].name, n))
+    if (cfg.tasks[i].name == n)
       return i;
   }
   return -1;
@@ -263,7 +242,7 @@ static bool split_words(const char *line, Buffer<Name> &out_words) {
       ++i;
     }
     word[w] = '\0';
-    out_words.add(make_name(word));
+    out_words.add(word);
   }
   return true;
 }
@@ -348,7 +327,7 @@ static Result parse_config(const char *text, Config &out_cfg,
     if (words.size == 0)
       continue;
 
-    if (cstr_eq(words[0].text, "package")) {
+    if (words[0] == "package") {
       if (words.size != 2) {
         *out_error =
             make_error(lr.line_no, "package requires exactly one name");
@@ -358,14 +337,14 @@ static Result parse_config(const char *text, Config &out_cfg,
         *out_error = make_error(lr.line_no, "duplicate package");
         return Result::Error;
       }
-      out_cfg.packages.add(make_empty_package(words[1].text));
+      out_cfg.packages.add(make_empty_package(words[1].c_str()));
       current_package = out_cfg.packages.size - 1;
       current_task = -1;
       state = STATE_PACKAGE;
       continue;
     }
 
-    if (cstr_eq(words[0].text, "task")) {
+    if (words[0] == "task") {
       if (words.size != 2) {
         *out_error = make_error(lr.line_no, "task requires exactly one name");
         return Result::Error;
@@ -374,7 +353,7 @@ static Result parse_config(const char *text, Config &out_cfg,
         *out_error = make_error(lr.line_no, "duplicate task");
         return Result::Error;
       }
-      Task t = make_empty_task(words[1].text);
+      Task t = make_empty_task(words[1].c_str());
       out_cfg.tasks.add(std::move(t));
       current_task = out_cfg.tasks.size - 1;
       current_package = -1;
@@ -385,13 +364,13 @@ static Result parse_config(const char *text, Config &out_cfg,
     if (state == STATE_PACKAGE) {
       Package &p = out_cfg.packages[current_package];
 
-      if (cstr_eq(words[0].text, "version")) {
+      if (words[0] == "version") {
         if (words.size != 2) {
           *out_error = make_error(lr.line_no, "version requires one integer");
           return Result::Error;
         }
         int v = 0;
-        if (!parse_int(words[1].text, v)) {
+        if (!parse_int(words[1].c_str(), v)) {
           *out_error = make_error(lr.line_no, "invalid version integer");
           return Result::Error;
         }
@@ -400,13 +379,13 @@ static Result parse_config(const char *text, Config &out_cfg,
         continue;
       }
 
-      if (cstr_eq(words[0].text, "size")) {
+      if (words[0] == "size") {
         if (words.size != 2) {
           *out_error = make_error(lr.line_no, "size requires one integer");
           return Result::Error;
         }
         int v = 0;
-        if (!parse_int(words[1].text, v)) {
+        if (!parse_int(words[1].c_str(), v)) {
           *out_error = make_error(lr.line_no, "invalid size integer");
           return Result::Error;
         }
@@ -415,7 +394,7 @@ static Result parse_config(const char *text, Config &out_cfg,
         continue;
       }
 
-      if (cstr_eq(words[0].text, "depends")) {
+      if (words[0] == "depends") {
         if (words.size < 2) {
           *out_error = make_error(lr.line_no,
                                   "depends requires at least one package name");
@@ -427,7 +406,7 @@ static Result parse_config(const char *text, Config &out_cfg,
         continue;
       }
 
-      if (cstr_eq(words[0].text, "feature")) {
+      if (words[0] == "feature") {
         if (words.size != 2) {
           *out_error = make_error(lr.line_no, "feature requires one name");
           return Result::Error;
@@ -443,7 +422,7 @@ static Result parse_config(const char *text, Config &out_cfg,
     if (state == STATE_TASK) {
       Task &t = out_cfg.tasks[current_task];
 
-      if (cstr_eq(words[0].text, "uses")) {
+      if (words[0] == "uses") {
         if (words.size != 2) {
           *out_error = make_error(lr.line_no, "uses requires one package name");
           return Result::Error;
@@ -453,13 +432,13 @@ static Result parse_config(const char *text, Config &out_cfg,
         continue;
       }
 
-      if (cstr_eq(words[0].text, "cost")) {
+      if (words[0] == "cost") {
         if (words.size != 2) {
           *out_error = make_error(lr.line_no, "cost requires one integer");
           return Result::Error;
         }
         int v = 0;
-        if (!parse_int(words[1].text, v)) {
+        if (!parse_int(words[1].c_str(), v)) {
           *out_error = make_error(lr.line_no, "invalid cost integer");
           return Result::Error;
         }
@@ -468,7 +447,7 @@ static Result parse_config(const char *text, Config &out_cfg,
         continue;
       }
 
-      if (cstr_eq(words[0].text, "requires")) {
+      if (words[0] == "requires") {
         if (words.size < 2) {
           *out_error =
               make_error(lr.line_no, "requires needs at least one task name");
@@ -811,7 +790,7 @@ static QueryResult query_entity_by_name(const Config &cfg, const char *name) {
   q.kind = QUERY_NONE;
   q.index = -1;
 
-  Name n = make_name(name);
+  Name n = name;
   int p = find_package_index(cfg, n);
   if (p >= 0) {
     q.kind = QUERY_PACKAGE;
@@ -835,7 +814,7 @@ static void print_line(FILE *out) {
 }
 
 static void print_package(FILE *out, const Package &p) {
-  std::fprintf(out, "package %s\n", p.name.text);
+  std::fprintf(out, "package %s\n", p.name.c_str());
   std::fprintf(out, "  version: %d\n", p.version);
   std::fprintf(out, "  size: %d\n", p.size);
 
@@ -844,7 +823,7 @@ static void print_package(FILE *out, const Package &p) {
     std::fprintf(out, " <none>");
   } else {
     for (int i = 0; i < p.depends.size; ++i) {
-      std::fprintf(out, " %s", p.depends[i].text);
+      std::fprintf(out, " %s", p.depends[i].c_str());
     }
   }
   std::fprintf(out, "\n");
@@ -854,15 +833,15 @@ static void print_package(FILE *out, const Package &p) {
     std::fprintf(out, " <none>");
   } else {
     for (int i = 0; i < p.features.size; ++i) {
-      std::fprintf(out, " %s", p.features[i].text);
+      std::fprintf(out, " %s", p.features[i].c_str());
     }
   }
   std::fprintf(out, "\n");
 }
 
 static void print_task(FILE *out, const Task &t) {
-  std::fprintf(out, "task %s\n", t.name.text);
-  std::fprintf(out, "  uses: %s\n", t.uses_package.text);
+  std::fprintf(out, "task %s\n", t.name.c_str());
+  std::fprintf(out, "  uses: %s\n", t.uses_package.c_str());
   std::fprintf(out, "  cost: %d\n", t.cost);
 
   std::fprintf(out, "  requires:");
@@ -870,7 +849,7 @@ static void print_task(FILE *out, const Task &t) {
     std::fprintf(out, " <none>");
   } else {
     for (int i = 0; i < t.requires_tasks.size; ++i) {
-      std::fprintf(out, " %s", t.requires_tasks[i].text);
+      std::fprintf(out, " %s", t.requires_tasks[i].c_str());
     }
   }
   std::fprintf(out, "\n");
@@ -880,7 +859,7 @@ static void print_build_order(FILE *out, const Config &cfg,
                               const Buffer<int> &order) {
   std::fprintf(out, "package build order:\n");
   for (int i = 0; i < order.size; ++i) {
-    std::fprintf(out, "  %d. %s\n", i + 1, cfg.packages[order[i]].name.text);
+    std::fprintf(out, "  %d. %s\n", i + 1, cfg.packages[order[i]].name.c_str());
   }
 }
 
@@ -891,7 +870,7 @@ static void print_package_reports(FILE *out,
     const PackageReport &r = reports[i];
     std::fprintf(
         out, "  %-10s version=%d direct=%d transitive=%d deps=%d features=%d\n",
-        r.name.text, r.version, r.direct_size, r.transitive_size,
+        r.name.c_str(), r.version, r.direct_size, r.transitive_size,
         r.dependency_count, r.feature_count);
   }
 }
@@ -902,7 +881,7 @@ static void print_task_reports(FILE *out, const Buffer<TaskReport> &reports) {
     const TaskReport &r = reports[i];
     std::fprintf(out,
                  "  %-10s uses=%-10s cost=%d prereqs=%d pkg-transitive=%d\n",
-                 r.name.text, r.package_name.text, r.cost, r.prerequisite_count,
+                 r.name.c_str(), r.package_name.c_str(), r.cost, r.prerequisite_count,
                  r.package_transitive_size);
   }
 }
@@ -919,7 +898,7 @@ static void print_summary(FILE *out, const Config &cfg,
   int heavy = find_heaviest_package_index(package_reports);
   if (heavy >= 0) {
     const PackageReport &r = package_reports[heavy];
-    std::fprintf(out, "  heaviest package: %s (%d)\n", r.name.text,
+    std::fprintf(out, "  heaviest package: %s (%d)\n", r.name.c_str(),
                  r.transitive_size);
   } else {
     std::fprintf(out, "  heaviest package: <none>\n");
