@@ -110,14 +110,6 @@ struct Task {
   bool has_cost;
 };
 
-enum EntityKind { ENTITY_PACKAGE, ENTITY_TASK };
-
-struct Entity {
-  EntityKind kind;
-  Package package_value;
-  Task task_value;
-};
-
 struct Config {
   Buffer<Package> packages;
   Buffer<Task> tasks;
