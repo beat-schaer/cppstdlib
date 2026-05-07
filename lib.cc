@@ -6,69 +6,30 @@
 #include <string_view>
 #include <vector>
 #include <expected>
+#include <optional>
+#include <charconv>
 #include <fmt/core.h>
 
-static constexpr int MAX_NAME = 64;
-static constexpr int MAX_LINE = 256;
+using namespace std::literals::string_view_literals;
 
-static int cstr_len(const char *s) {
-  int n = 0;
-  while (s[n] != '\0') {
-    ++n;
+static constexpr auto WHITESPACE = " \t\r\n"sv;
+
+static std::string_view trim(std::string_view s) {
+  const auto start = s.find_first_not_of(WHITESPACE);
+  if (start == std::string_view::npos) {
+    return {};
   }
-  return n;
+  const auto end = s.find_last_not_of(WHITESPACE);
+  return s.substr(start, end - start + 1);
 }
 
-static void cstr_copy(char *dst, const char *src, int cap) {
-  if (cap <= 0)
-    return;
-  int i = 0;
-  while (src[i] != '\0' && i < cap - 1) {
-    dst[i] = src[i];
-    ++i;
+static std::optional<int> parse_int(std::string_view s) {
+  int value = 0;
+  auto res = std::from_chars(s.data(), s.data() + s.size(), value);
+  if (res.ec == std::errc()) {
+    return value;
   }
-  dst[i] = '\0';
-}
-
-static bool is_space(char c) {
-  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-}
-
-static void trim_in_place(char *s) {
-  int n = cstr_len(s);
-  int start = 0;
-  while (start < n && is_space(s[start]))
-    ++start;
-  int end = n;
-  while (end > start && is_space(s[end - 1]))
-    --end;
-
-  int out = 0;
-  for (int i = start; i < end; ++i) {
-    s[out++] = s[i];
-  }
-  s[out] = '\0';
-}
-
-static bool parse_int(const char *s, int &out) {
-  int i = 0;
-  bool neg = false;
-  if (s[i] == '-') {
-    neg = true;
-    ++i;
-  }
-  if (s[i] == '\0')
-    return false;
-  int v = 0;
-  while (s[i] != '\0') {
-    char c = s[i];
-    if (c < '0' || c > '9')
-      return false;
-    v = v * 10 + (c - '0');
-    ++i;
-  }
-  out = neg ? -v : v;
-  return true;
+  return std::nullopt;
 }
 
 template <typename T> using Buffer = std::vector<T>;
@@ -77,7 +38,7 @@ struct Error {
   std::string message;
   int line;
 
-  Error(int line, const char* msg) : message(msg), line(line) {}
+  Error(int line, std::string_view msg) : message(msg), line(line) {}
 };
 
 template <typename T> using Result = std::expected<T, Error>;
@@ -118,7 +79,7 @@ struct Config {
   Buffer<Task> tasks;
 };
 
-static int find_package_index(const Config &cfg, const Name &n) {
+static int find_package_index(const Config &cfg, std::string_view n) {
   for (std::size_t i = 0; i < cfg.packages.size(); ++i) {
     if (cfg.packages[i].name == n)
       return i;
@@ -126,7 +87,7 @@ static int find_package_index(const Config &cfg, const Name &n) {
   return -1;
 }
 
-static int find_task_index(const Config &cfg, const Name &n) {
+static int find_task_index(const Config &cfg, std::string_view n) {
   for (std::size_t i = 0; i < cfg.tasks.size(); ++i) {
     if (cfg.tasks[i].name == n)
       return i;
@@ -134,77 +95,55 @@ static int find_task_index(const Config &cfg, const Name &n) {
   return -1;
 }
 
-static bool split_words(const char *line, Buffer<Name> &out_words) {
-  out_words.clear();
-  char temp[MAX_LINE];
-  cstr_copy(temp, line, MAX_LINE);
-
-  int i = 0;
-  while (temp[i] != '\0') {
-    while (temp[i] != '\0' && is_space(temp[i]))
-      ++i;
-    if (temp[i] == '\0')
-      break;
-
-    char word[MAX_NAME];
-    int w = 0;
-    while (temp[i] != '\0' && !is_space(temp[i])) {
-      if (w < MAX_NAME - 1) {
-        word[w++] = temp[i];
-      }
-      ++i;
+static Buffer<Name> split_words(std::string_view line) {
+  Buffer<Name> out_words;
+  while(true) {
+    const auto start_pos = line.find_first_not_of(WHITESPACE);
+    if (start_pos == std::string_view::npos) {
+      return out_words;
     }
-    word[w] = '\0';
-    out_words.push_back(word);
+    const auto end_pos = line.find_first_of(WHITESPACE, start_pos);
+    out_words.push_back(std::string(line.substr(start_pos, end_pos - start_pos)));
+    if (end_pos == std::string_view::npos) {
+      return out_words;
+    }
+    line = line.substr(end_pos);
   }
-  return true;
 }
 
 struct LineReader {
   std::string_view text;
-  int pos{0};
+  std::size_t pos{0};
   int line{1};
 
   LineReader(std::string_view text) : text(text) {}
 };
 
 struct ReadLineResult {
-  bool has_line;
-  char line[MAX_LINE];
+  std::string_view line;
   int line_no;
+
+  ReadLineResult(std::string_view line, int line_no) : line(line), line_no(line_no) {}
 };
 
-static ReadLineResult line_reader_next(LineReader &r) {
-  ReadLineResult res;
-  res.has_line = false;
-  res.line[0] = '\0';
-  res.line_no = r.line;
-
-  if (r.text[r.pos] == '\0') {
+static std::optional<ReadLineResult> line_reader_next(LineReader &r) {
+  const auto pos_of_newline = r.text.find('\n', r.pos);
+  if (pos_of_newline == std::string_view::npos) {
+    if (r.pos >= r.text.size()) {
+      return std::nullopt;
+    }
+    ReadLineResult res(r.text.substr(r.pos), r.line++);
+    r.pos = r.text.size();
     return res;
   }
-
-  int out = 0;
-  while (r.text[r.pos] != '\0' && r.text[r.pos] != '\n') {
-    if (out < MAX_LINE - 1) {
-      res.line[out++] = r.text[r.pos];
-    }
-    ++r.pos;
-  }
-  if (r.text[r.pos] == '\n') {
-    ++r.pos;
-    ++r.line;
-  }
-  res.line[out] = '\0';
-  res.has_line = true;
+  ReadLineResult res(r.text.substr(r.pos, pos_of_newline - r.pos), r.line++);
+  r.pos = pos_of_newline + 1;
   return res;
 }
 
-static bool is_comment_or_empty(const char *line) {
-  char tmp[MAX_LINE];
-  cstr_copy(tmp, line, MAX_LINE);
-  trim_in_place(tmp);
-  return tmp[0] == '\0' || tmp[0] == '#';
+static bool is_comment_or_empty(std::string_view line) {
+  const auto trimmed = trim(line);
+  return trimmed.empty() || trimmed[0] == '#';
 }
 
 static Result<Config> parse_config(std::string_view text) {
@@ -218,29 +157,27 @@ static Result<Config> parse_config(std::string_view text) {
   int current_task = -1;
 
   while (true) {
-    ReadLineResult lr = line_reader_next(reader);
-    if (!lr.has_line)
+    auto lr_opt = line_reader_next(reader);
+    if (!lr_opt.has_value())
       break;
 
-    char line[MAX_LINE];
-    cstr_copy(line, lr.line, MAX_LINE);
-    trim_in_place(line);
+    const auto line = trim(lr_opt.value().line);
+    const auto line_no = lr_opt.value().line_no;
 
     if (is_comment_or_empty(line)) {
       continue;
     }
 
-    Buffer<Name> words;
-    split_words(line, words);
+    const auto words = split_words(line);
     if (words.empty())
       continue;
 
-    if (words[0] == "package") {
+    if (words[0] == "package"sv) {
       if (words.size() != 2) {
-        return std::unexpected(Error(lr.line_no, "package requires exactly one name"));
+        return std::unexpected(Error(line_no, "package requires exactly one name"sv));
       }
       if (find_package_index(out_cfg, words[1]) >= 0) {
-        return std::unexpected(Error(lr.line_no, "duplicate package"));
+        return std::unexpected(Error(line_no, "duplicate package"sv));
       }
       out_cfg.packages.push_back(Package(words[1]));
       current_package = out_cfg.packages.size() - 1;
@@ -249,12 +186,12 @@ static Result<Config> parse_config(std::string_view text) {
       continue;
     }
 
-    if (words[0] == "task") {
+    if (words[0] == "task"sv) {
       if (words.size() != 2) {
-        return std::unexpected(Error(lr.line_no, "task requires exactly one name"));
+        return std::unexpected(Error(line_no, "task requires exactly one name"sv));
       }
       if (find_task_index(out_cfg, words[1]) >= 0) {
-        return std::unexpected(Error(lr.line_no, "duplicate task"));
+        return std::unexpected(Error(line_no, "duplicate task"sv));
       }
       Task t = Task(words[1]);
       out_cfg.tasks.push_back(std::move(t));
@@ -267,36 +204,35 @@ static Result<Config> parse_config(std::string_view text) {
     if (state == STATE_PACKAGE) {
       Package &p = out_cfg.packages[current_package];
 
-      if (words[0] == "version") {
+      if (words[0] == "version"sv) {
         if (words.size() != 2) {
-          return std::unexpected(Error(lr.line_no, "version requires one integer"));
+          return std::unexpected(Error(line_no, "version requires one integer"sv));
         }
-        int v = 0;
-        if (!parse_int(words[1].c_str(), v)) {
-          return std::unexpected(Error(lr.line_no, "invalid version integer"));
+        const auto v = parse_int(words[1]);
+        if (!v) {
+          return std::unexpected(Error(line_no, "invalid version integer"sv));
         }
-        p.version = v;
+        p.version = *v;
         p.has_version = true;
         continue;
       }
 
-      if (words[0] == "size") {
+      if (words[0] == "size"sv) {
         if (words.size() != 2) {
-          return std::unexpected(Error(lr.line_no, "size requires one integer"));
+          return std::unexpected(Error(line_no, "size requires one integer"sv));
         }
-        int v = 0;
-        if (!parse_int(words[1].c_str(), v)) {
-          return std::unexpected(Error(lr.line_no, "invalid size integer"));
+        const auto v = parse_int(words[1]);
+        if (!v) {
+          return std::unexpected(Error(line_no, "invalid size integer"sv));
         }
-        p.size = v;
+        p.size = *v;
         p.has_size = true;
         continue;
       }
 
-      if (words[0] == "depends") {
+      if (words[0] == "depends"sv) {
         if (words.size() < 2) {
-          return std::unexpected(Error(lr.line_no,
-                                            "depends requires at least one package name"));
+          return std::unexpected(Error(line_no, "depends requires at least one package name"sv));
         }
         for (std::size_t i = 1; i < words.size(); ++i) {
           p.depends.push_back(words[i]);
@@ -304,45 +240,45 @@ static Result<Config> parse_config(std::string_view text) {
         continue;
       }
 
-      if (words[0] == "feature") {
+      if (words[0] == "feature"sv) {
         if (words.size() != 2) {
-          return std::unexpected(Error(lr.line_no, "feature requires one name"));
+          return std::unexpected(Error(line_no, "feature requires one name"sv));
         }
         p.features.push_back(words[1]);
         continue;
       }
 
-      return std::unexpected(Error(lr.line_no, "unknown package directive"));
+      return std::unexpected(Error(line_no, "unknown package directive"sv));
     }
 
     if (state == STATE_TASK) {
       Task &t = out_cfg.tasks[current_task];
 
-      if (words[0] == "uses") {
+      if (words[0] == "uses"sv) {
         if (words.size() != 2) {
-          return std::unexpected(Error(lr.line_no, "uses requires one package name"));
+          return std::unexpected(Error(line_no, "uses requires one package name"sv));
         }
         t.uses_package = words[1];
         t.has_uses = true;
         continue;
       }
 
-      if (words[0] == "cost") {
+      if (words[0] == "cost"sv) {
         if (words.size() != 2) {
-          return std::unexpected(Error(lr.line_no, "cost requires one integer"));
+          return std::unexpected(Error(line_no, "cost requires one integer"sv));
         }
-        int v = 0;
-        if (!parse_int(words[1].c_str(), v)) {
-          return std::unexpected(Error(lr.line_no, "invalid cost integer"));
+        const auto v = parse_int(words[1]);
+        if (!v) {
+          return std::unexpected(Error(line_no, "invalid cost integer"sv));
         }
-        t.cost = v;
+        t.cost = *v;
         t.has_cost = true;
         continue;
       }
 
-      if (words[0] == "requires") {
+      if (words[0] == "requires"sv) {
         if (words.size() < 2) {
-          return std::unexpected(Error(lr.line_no, "requires needs at least one task name"));
+          return std::unexpected(Error(line_no, "requires needs at least one task name"sv));
         }
         for (std::size_t i = 1; i < words.size(); ++i) {
           t.requires_tasks.push_back(words[i]);
@@ -350,10 +286,10 @@ static Result<Config> parse_config(std::string_view text) {
         continue;
       }
 
-      return std::unexpected(Error(lr.line_no, "unknown task directive"));
+      return std::unexpected(Error(line_no, "unknown task directive"sv));
     }
 
-    return std::unexpected(Error(lr.line_no, "directive outside of package or task block"));
+    return std::unexpected(Error(line_no, "directive outside of package or task block"sv));
   }
 
   return out_cfg;
@@ -363,15 +299,15 @@ static Result<void> validate_config(const Config &cfg) {
   for (std::size_t i = 0; i < cfg.packages.size(); ++i) {
     const Package &p = cfg.packages[i];
     if (!p.has_version) {
-     return std::unexpected(Error(0, "package missing version"));
+     return std::unexpected(Error(0, "package missing version"sv));
     }
     if (!p.has_size) {
-      return std::unexpected(Error(0, "package missing size"));
+      return std::unexpected(Error(0, "package missing size"sv));
     }
 
     for (std::size_t d = 0; d < p.depends.size(); ++d) {
       if (find_package_index(cfg, p.depends[d]) < 0) {
-        return std::unexpected(Error(0, "package dependency refers to unknown package"));
+        return std::unexpected(Error(0, "package dependency refers to unknown package"sv));
       }
     }
   }
@@ -379,17 +315,17 @@ static Result<void> validate_config(const Config &cfg) {
   for (std::size_t i = 0; i < cfg.tasks.size(); ++i) {
     const Task &t = cfg.tasks[i];
     if (!t.has_uses) {
-      return std::unexpected(Error(0, "task missing uses"));
+      return std::unexpected(Error(0, "task missing uses"sv));
     }
     if (!t.has_cost) {
-      return std::unexpected(Error(0, "task missing cost"));
+      return std::unexpected(Error(0, "task missing cost"sv));
     }
     if (find_package_index(cfg, t.uses_package) < 0) {
-      return std::unexpected(Error(0, "task uses unknown package"));
+      return std::unexpected(Error(0, "task uses unknown package"sv));
     }
     for (std::size_t r = 0; r < t.requires_tasks.size(); ++r) {
       if (find_task_index(cfg, t.requires_tasks[r]) < 0) {
-        return std::unexpected(Error(0, "task requires unknown task"));
+        return std::unexpected(Error(0, "task requires unknown task"sv));
       }
     }
   }
@@ -417,7 +353,7 @@ static Result<void> detect_package_cycle_dfs(const Config &cfg, int index, Buffe
     if (dep < 0)
       continue;
     if (color[dep] == 1) {
-     return std::unexpected(Error(0, "package cycle detected"));
+     return std::unexpected(Error(0, "package cycle detected"sv));
     }
     if (color[dep] == 0) {
       const auto res = detect_package_cycle_dfs(cfg, dep, color);
@@ -440,7 +376,7 @@ static Result<void> detect_task_cycle_dfs(const Config &cfg, int index, Buffer<i
     if (dep < 0)
       continue;
     if (color[dep] == 1) {
-      return std::unexpected(Error(0, "task cycle detected"));
+      return std::unexpected(Error(0, "task cycle detected"sv));
     }
     if (color[dep] == 0) {
       const auto res = detect_task_cycle_dfs(cfg, dep, color);
@@ -670,20 +606,19 @@ struct QueryResult {
   int index;
 };
 
-static QueryResult query_entity_by_name(const Config &cfg, const char *name) {
+static QueryResult query_entity_by_name(const Config &cfg, std::string_view name) {
   QueryResult q;
   q.kind = QUERY_NONE;
   q.index = -1;
 
-  Name n = name;
-  int p = find_package_index(cfg, n);
+  int p = find_package_index(cfg, name);
   if (p >= 0) {
     q.kind = QUERY_PACKAGE;
     q.index = p;
     return q;
   }
 
-  int t = find_task_index(cfg, n);
+  int t = find_task_index(cfg, name);
   if (t >= 0) {
     q.kind = QUERY_TASK;
     q.index = t;
@@ -695,77 +630,77 @@ static QueryResult query_entity_by_name(const Config &cfg, const char *name) {
 
 static void print_line(FILE *out) {
   fmt::print(
-      out, "------------------------------------------------------------\n");
+      out, "------------------------------------------------------------\n"sv);
 }
 
 static void print_package(FILE *out, const Package &p) {
-  fmt::print(out, "package {}\n", p.name);
-  fmt::print(out, "  version: {}\n", p.version);
-  fmt::print(out, "  size: {}\n", p.size);
+  fmt::print(out, "package {}\n"sv, p.name);
+  fmt::print(out, "  version: {}\n"sv, p.version);
+  fmt::print(out, "  size: {}\n"sv, p.size);
 
-  fmt::print(out, "  depends:");
+  fmt::print(out, "  depends:"sv);
   if (p.depends.empty()) {
-    fmt::print(out, " <none>");
+    fmt::print(out, " <none>"sv);
   } else {
     for (std::size_t i = 0; i < p.depends.size(); ++i) {
-      fmt::print(out, " {}", p.depends[i]);
+      fmt::print(out, " {}"sv, p.depends[i]);
     }
   }
-  fmt::print(out, "\n");
+  fmt::print(out, "\n"sv);
 
-  fmt::print(out, "  features:");
+  fmt::print(out, "  features:"sv);
   if (p.features.empty()) {
-    fmt::print(out, " <none>");
+    fmt::print(out, " <none>"sv);
   } else {
     for (std::size_t i = 0; i < p.features.size(); ++i) {
-      fmt::print(out, " {}", p.features[i]);
+      fmt::print(out, " {}"sv, p.features[i]);
     }
   }
-  fmt::print(out, "\n");
+  fmt::print(out, "\n"sv);
 }
 
 static void print_task(FILE *out, const Task &t) {
-  fmt::print(out, "task {}\n", t.name);
-  fmt::print(out, "  uses: {}\n", t.uses_package);
-  fmt::print(out, "  cost: {}\n", t.cost);
+  fmt::print(out, "task {}\n"sv, t.name);
+  fmt::print(out, "  uses: {}\n"sv, t.uses_package);
+  fmt::print(out, "  cost: {}\n"sv, t.cost);
 
-  fmt::print(out, "  requires:");
+  fmt::print(out, "  requires:"sv);
   if (t.requires_tasks.empty()) {
-    fmt::print(out, " <none>");
+    fmt::print(out, " <none>"sv);
   } else {
     for (std::size_t i = 0; i < t.requires_tasks.size(); ++i) {
-      fmt::print(out, " {}", t.requires_tasks[i]);
+      fmt::print(out, " {}"sv, t.requires_tasks[i]);
     }
   }
-  fmt::print(out, "\n");
+  fmt::print(out, "\n"sv);
 }
 
 static void print_build_order(FILE *out, const Config &cfg,
                               const Buffer<int> &order) {
-  fmt::print(out, "package build order:\n");
+  fmt::print(out, "package build order:\n"sv);
   for (std::size_t i = 0; i < order.size(); ++i) {
-    fmt::print(out, "  {}. {}\n", i + 1, cfg.packages[order[i]].name);
+    fmt::print(out, "  {}. {}\n"sv, i + 1, cfg.packages[order[i]].name);
   }
 }
 
 static void print_package_reports(FILE *out,
                                   const Buffer<PackageReport> &reports) {
-  fmt::print(out, "package reports (by transitive size desc):\n");
+  fmt::print(out, "package reports (by transitive size desc):\n"sv);
   for (std::size_t i = 0; i < reports.size(); ++i) {
     const PackageReport &r = reports[i];
     fmt::print(
-        out, "  {:<10} version={} direct={} transitive={} deps={} features={}\n",
+        out, "  {:<10} version={} direct={} transitive={} deps={} features={}\n"sv,
         r.name, r.version, r.direct_size, r.transitive_size,
         r.dependency_count, r.feature_count);
   }
 }
 
 static void print_task_reports(FILE *out, const Buffer<TaskReport> &reports) {
-  fmt::print(out, "task reports (by cost desc):\n");
+  fmt::print(out, "task reports (by cost desc):\n"sv);
   for (std::size_t i = 0; i < reports.size(); ++i) {
     const TaskReport &r = reports[i];
     fmt::print(out,
-                 "  {:<10} uses={:<10} cost={} prereqs={} pkg-transitive={}\n",
+                 "  {:<10} uses={:<10} cost={} prereqs={} pkg-transitive={}\n"sv,
                  r.name, r.package_name, r.cost, r.prerequisite_count,
                  r.package_transitive_size);
   }
@@ -773,38 +708,38 @@ static void print_task_reports(FILE *out, const Buffer<TaskReport> &reports) {
 
 static void print_summary(FILE *out, const Config &cfg,
                           const Buffer<PackageReport> &package_reports) {
-  fmt::print(out, "summary:\n");
-  fmt::print(out, "  package count: {}\n", cfg.packages.size());
-  fmt::print(out, "  task count: {}\n", cfg.tasks.size());
-  fmt::print(out, "  total package direct size: {}\n",
+  fmt::print(out, "summary:\n"sv);
+  fmt::print(out, "  package count: {}\n"sv, cfg.packages.size());
+  fmt::print(out, "  task count: {}\n"sv, cfg.tasks.size());
+  fmt::print(out, "  total package direct size: {}\n"sv,
                total_package_direct_size(cfg));
-  fmt::print(out, "  total task cost: {}\n", total_task_cost(cfg));
+  fmt::print(out, "  total task cost: {}\n"sv, total_task_cost(cfg));
 
   int heavy = find_heaviest_package_index(package_reports);
   if (heavy >= 0) {
     const PackageReport &r = package_reports[heavy];
-    fmt::print(out, "  heaviest package: {} ({})\n", r.name,
+    fmt::print(out, "  heaviest package: {} ({})\n"sv, r.name,
                  r.transitive_size);
   } else {
-    fmt::print(out, "  heaviest package: <none>\n");
+    fmt::print(out, "  heaviest package: <none>\n"sv);
   }
 }
 
-static void print_query(FILE *out, const Config &cfg, const char *name) {
+static void print_query(FILE *out, const Config &cfg, std::string_view name) {
   QueryResult q = query_entity_by_name(cfg, name);
   if (q.kind == QUERY_NONE) {
-    fmt::print(out, "query '{}': not found\n", name);
+    fmt::print(out, "query '{}': not found\n"sv, name);
     return;
   }
 
   if (q.kind == QUERY_PACKAGE) {
-    fmt::print(out, "query '{}': found package\n", name);
+    fmt::print(out, "query '{}': found package\n"sv, name);
     print_package(out, cfg.packages[q.index]);
     return;
   }
 
   if (q.kind == QUERY_TASK) {
-    fmt::print(out, "query '{}': found task\n", name);
+    fmt::print(out, "query '{}': found task\n"sv, name);
     print_task(out, cfg.tasks[q.index]);
     return;
   }
@@ -813,23 +748,23 @@ static void print_query(FILE *out, const Config &cfg, const char *name) {
 int run(const char* config, FILE *out) {
   const auto cfg_res = parse_config(config);
   if (!cfg_res) {
-    fmt::print(out, "parse error at line {}: {}\n", cfg_res.error().line, cfg_res.error().message);
+    fmt::print(out, "parse error at line {}: {}\n"sv, cfg_res.error().line, cfg_res.error().message);
     return 1;
   }
   const Config &cfg = cfg_res.value();
 
   if (const auto res = validate_config(cfg); !res) {
-    fmt::print(out, "validation error: {}\n", res.error().message);
+    fmt::print(out, "validation error: {}\n"sv, res.error().message);
     return 1;
   }
 
   if (const auto res = detect_cycles(cfg); !res) {
-    fmt::print(out, "cycle error: {}\n", res.error().message);
+    fmt::print(out, "cycle error: {}\n"sv, res.error().message);
     return 1;
   }
 
   print_line(out);
-  fmt::print(out, "raw config objects\n");
+  fmt::print(out, "raw config objects\n"sv);
   print_line(out);
 
   for (std::size_t i = 0; i < cfg.packages.size(); ++i) {
@@ -857,11 +792,11 @@ int run(const char* config, FILE *out) {
   print_summary(out, cfg, package_reports);
 
   print_line(out);
-  print_query(out, cfg, "app");
+  print_query(out, cfg, "app"sv);
   print_line(out);
-  print_query(out, cfg, "package");
+  print_query(out, cfg, "package"sv);
   print_line(out);
-  print_query(out, cfg, "missing");
+  print_query(out, cfg, "missing"sv);
   print_line(out);
 
   return 0;
